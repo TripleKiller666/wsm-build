@@ -15,7 +15,7 @@ name: Build WSM
 on:
   push:
     branches: ['**']
-    paths: ['.github/workflows/build.yml']
+    paths: ['.github/workflows/build.yml', 'patches/**']
   workflow_dispatch:
 
 permissions:

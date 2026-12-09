@@ -77,15 +77,24 @@ jobs:
 
       - name: Apply WSM's patches
         run: |
+          # Three of the WHPX patches are stored with CRLF line ends (made on a checkout with
+          # autocrlf), the rest and these checkouts with LF: each patch is applied with LF line ends,
+          # the same change. (Checked against QEMU 4571bc5: all seven apply in this order.)
           $p = Resolve-Path wsm/packaging/patches
-          git -C wsm/upstream/metal2vulkan-wsm apply --verbose "$p/metal2vulkan-vk-incomplete.patch"
-          git -C wsm/upstream/reims-vgpu apply --verbose "$p/reims-vgpu-use-patched-metal2vulkan.patch"
-          git -C wsm/upstream/reims-vgpu apply --verbose "$p/reims-ctl-windows-arm64-tcg.patch"
+          $lf = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/patches-lf"
+          function Apply-Patch($dir, $name) {
+            $text = [IO.File]::ReadAllText("$p/$name.patch").Replace("`r`n", "`n")
+            [IO.File]::WriteAllText("$lf/$name.patch", $text, (New-Object Text.UTF8Encoding $false))
+            git -C $dir apply --verbose "$lf/$name.patch"
+            if ($LASTEXITCODE) { throw "patch $name failed" }
+          }
+          Apply-Patch wsm/upstream/metal2vulkan-wsm metal2vulkan-vk-incomplete
+          Apply-Patch wsm/upstream/reims-vgpu reims-vgpu-use-patched-metal2vulkan
+          Apply-Patch wsm/upstream/reims-vgpu reims-ctl-windows-arm64-tcg
           # The order QEMU-SOURCES.txt gives.
           foreach ($q in 'qemu-whpx-win10-compat', 'qemu-whpx-win10-startup-ipis', 'qemu-whpx-nested-virt-nonfatal',
                          'qemu-whpx-keep-vcpu0', 'qemu-vnc-60hz-refresh', 'qemu-display-latency', 'qemu-usb-kbd-1ms') {
-            git -C wsm/upstream/reims-vgpu/vendor/qemu apply --verbose "$p/$q.patch"
-            if ($LASTEXITCODE) { throw "patch $q failed" }
+            Apply-Patch wsm/upstream/reims-vgpu/vendor/qemu $q
           }
 
       - name: Only the update check changes

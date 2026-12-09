@@ -213,6 +213,38 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # After the upload, so the installer is kept either way. Starts the packaged wsmd (no macOS
+      # here) and asks /api/health as WSM's page, as another website, and under another host name.
+      # With wsmd-local-only.patch: 200, 403, 403 and no CORS header, or the run fails.
+      - name: wsmd answers whom
+        timeout-minutes: 5
+        run: |
+          $bin = (Resolve-Path "wsm/dist/WSM-$env:WSM_VERSION-win64/bin").Path
+          $wsmd = Start-Process -FilePath "$bin\wsmd.exe" -WorkingDirectory $bin -PassThru -WindowStyle Hidden
+          function Code([string[]]$headers) {
+            $a = @('-s', '-o', 'NUL', '-w', '%{http_code}', '--max-time', '5')
+            foreach ($h in $headers) { $a += @('-H', $h) }
+            curl.exe @a http://127.0.0.1:17421/api/health
+          }
+          try {
+            $up = $false
+            for ($i = 0; $i -lt 60 -and -not $up; $i++) { Start-Sleep 1; $up = (Code @()) -eq '200' }
+            if (-not $up) { throw 'wsmd did not answer on 127.0.0.1:17421' }
+            $own     = Code @('Origin: http://127.0.0.1:17421')
+            $foreign = Code @('Origin: https://example.com')
+            $rebind  = Code @('Host: wsm.example.com:17421')
+            $cors    = curl.exe -s -D - -o NUL --max-time 5 -H 'Origin: https://example.com' http://127.0.0.1:17421/api/health | Select-String 'Access-Control-Allow-Origin'
+            "WSM's page: $own · another website: $foreign · another host name: $rebind · CORS: $(if ($cors) { $cors.Line.Trim() } else { 'none' })" |
+              Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            if (Test-Path build-repo/patches/wsmd-local-only.patch) {
+              if ($own -ne '200' -or $foreign -ne '403' -or $rebind -ne '403' -or $cors) { throw 'wsmd-local-only.patch does not work as meant' }
+            }
+          } finally {
+            Stop-Process -Id $wsmd.Id -Force -ErrorAction SilentlyContinue
+            Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          exit 0
+
       - name: Disk space left
         if: always()
         run: Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB)}}

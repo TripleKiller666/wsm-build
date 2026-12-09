@@ -104,8 +104,9 @@ foreach ($f in $features) {
     if ($feature) { $state = [int]$feature.InstallState }   # 1 an, 2 aus, 3 nicht vorhanden
     $text = switch ($state) { 1 { 'aktiviert' } 2 { 'deaktiviert' } 3 { 'nicht verfügbar' } default { 'unbekannt' } }
     if ($f.Required) {
-        Add-Result 'Features' $f.Label $(if ($state -eq 1) { 'OK' } else { 'FAIL' }) $text `
-            $(if ($state -ne 1) { 'Admin-PowerShell: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform  (danach neu starten)' } else { '' })
+        # Bewertet erst nach dem WHPX-Test unten: Windows meldet das Feature mitunter als aus,
+        # obwohl die Schnittstelle (die WSM tatsächlich nutzt) funktioniert.
+        $hvpState = $state; $hvpText = $text; $hvpLabel = $f.Label
     } else {
         Add-Result 'Features' $f.Label 'INFO' "$text (für WSM nicht nötig)"
     }
@@ -155,6 +156,16 @@ public static extern int WHvDeletePartition(IntPtr partition);
         'Admin-PowerShell: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform  (danach neu starten)'
 } catch {
     Add-Result 'Hypervisor' 'WHPX (wie WSM)' 'WARN' ("Test nicht möglich: {0}" -f $_.Exception.Message)
+}
+
+$hvpFix = 'Admin-PowerShell: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform  (danach neu starten)'
+if ($hvpState -eq 1) {
+    Add-Result 'Features' $hvpLabel 'OK' $hvpText
+} elseif ($whpxReady) {
+    Add-Result 'Features' $hvpLabel 'WARN' "Windows meldet „$hvpText“, die Schnittstelle funktioniert aber (Test oben)" `
+        "Zur Sicherheit einschalten – $hvpFix"
+} else {
+    Add-Result 'Features' $hvpLabel 'FAIL' $hvpText $hvpFix
 }
 
 if ($isAdmin) {
@@ -255,6 +266,11 @@ foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAct
     $note = if ($freeGB -lt $NeedFreeGB) { "zu wenig für die VM (≥ $NeedFreeGB GB empfohlen)" } elseif (-not $isSsd -and $media) { 'Festplatte: geht, aber langsam' } else { 'geeignet für die macOS-VM' }
     Add-Result 'Speicher' ("{0} {1}" -f $d.DeviceID, $d.VolumeName) $st ("{0} GB frei von {1} GB · {2} · {3}" -f $freeGB, [math]::Round($d.Size / 1GB), $(if ($media) { $media } else { 'Typ unbekannt' }), $note)
     if ($st -eq 'OK' -and (-not $bestDrive -or $freeGB -gt $bestDrive.Free)) { $bestDrive = @{ Letter = $d.DeviceID; Free = $freeGB } }
+}
+$sys = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction SilentlyContinue
+if ($sys -and $sys.FreeSpace -lt 10GB) {
+    Add-Result 'Speicher' "$($env:SystemDrive) (Windows)" 'WARN' ("nur {0:N1} GB frei" -f ($sys.FreeSpace / 1GB)) `
+        'Windows selbst und das WSM-Programm (ca. 230 MB, Standard %LOCALAPPDATA%\Programs\WSM) brauchen Platz: im Setup einen Ordner auf der VM-SSD wählen oder C: aufräumen.'
 }
 if ($bestDrive) {
     Add-Result 'Speicher' 'Empfehlung' 'OK' ("macOS-Speicherort in WSM vor dem Setup auf {0}\WSM legen" -f $bestDrive.Letter)

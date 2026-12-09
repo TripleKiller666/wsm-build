@@ -1,0 +1,202 @@
+name: Build WSM
+
+# Builds WSM's Setup.exe from source, at commits fixed below that were read beforehand:
+#   - WSM itself (mxhm11cr/WSM), C++ with Visual Studio, as WSM's own CI builds it;
+#   - its runtime: reims-ctl, reims-util and QEMU with the reims-vgpu GPU device
+#     (steelbrain/reims-vgpu at the commit WSM names, its QEMU at 4571bc5), in MSYS2's CLANG64
+#     with the QEMU and metal2vulkan patches WSM ships (packaging/patches, QEMU-SOURCES.txt);
+#   - the installer with Inno Setup, packaged by WSM's packaging/build-release.ps1.
+# One change: the update check asks this repository's releases instead of WSM's, so the app never
+# offers to replace this build with the official one.
+# Not built here: macOS (the app downloads it from Apple during setup) and reims-vgpu's guest kexts
+# and GPU option ROM, which are only built on a Mac; they are committed in reims-vgpu and run inside
+# the macOS VM only.
+on:
+  push:
+    branches: ['**']
+    paths: ['.github/workflows/build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write       # build provenance (who built what from which source)
+  attestations: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WSM_VERSION: 0.2.6
+  WSM_COMMIT: 92e4b99743180aa0626fb4958c50ef61bf4d278
+  REIMS_COMMIT: 3731afd9b13416a24f74ec27a90b3913aef2dcc0
+  METAL2VULKAN_COMMIT: 0b0ac58eb0f69ed3b37007fbdf3b135a46f90699
+  # QEMU's configure fetches some subprojects from QEMU's GitLab: from QEMU's mirrors on GitHub
+  # instead, as reims-vgpu's own release build does.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://github.com/qemu/.insteadOf
+  GIT_CONFIG_VALUE_0: https://gitlab.com/qemu-project/
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Plain line ends
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          path: build-repo
+          persist-credentials: false
+
+      - name: Check out WSM
+        uses: actions/checkout@v4
+        with:
+          repository: mxhm11cr/WSM
+          ref: ${{ env.WSM_COMMIT }}
+          path: wsm
+          persist-credentials: false
+
+      # Inside WSM's tree, where its packaging scripts look for them (upstream\…).
+      - name: Check out reims-vgpu (with its QEMU)
+        uses: actions/checkout@v4
+        with:
+          repository: steelbrain/reims-vgpu
+          ref: ${{ env.REIMS_COMMIT }}
+          path: wsm/upstream/reims-vgpu
+          submodules: true
+          persist-credentials: false
+
+      - name: Check out metal2vulkan
+        uses: actions/checkout@v4
+        with:
+          repository: steelbrain/metal2vulkan
+          ref: ${{ env.METAL2VULKAN_COMMIT }}
+          path: wsm/upstream/metal2vulkan-wsm
+          persist-credentials: false
+
+      - name: Source commits
+        run: |
+          $qemu = git -C wsm/upstream/reims-vgpu/vendor/qemu rev-parse HEAD
+          "WSM $(git -C wsm rev-parse HEAD)`nreims-vgpu $(git -C wsm/upstream/reims-vgpu rev-parse HEAD)`nQEMU $qemu`nmetal2vulkan $(git -C wsm/upstream/metal2vulkan-wsm rev-parse HEAD)`nwsm-build $(git -C build-repo rev-parse HEAD)" |
+            Tee-Object -FilePath build-info.txt
+          if ($qemu -ne '4571bc5fecb039e8cfd6837e077810fbe074e11b') { throw "unexpected QEMU commit $qemu" }
+
+      - name: Apply WSM's patches
+        run: |
+          $p = Resolve-Path wsm/packaging/patches
+          git -C wsm/upstream/metal2vulkan-wsm apply --verbose "$p/metal2vulkan-vk-incomplete.patch"
+          git -C wsm/upstream/reims-vgpu apply --verbose "$p/reims-vgpu-use-patched-metal2vulkan.patch"
+          git -C wsm/upstream/reims-vgpu apply --verbose "$p/reims-ctl-windows-arm64-tcg.patch"
+          # The order QEMU-SOURCES.txt gives.
+          foreach ($q in 'qemu-whpx-win10-compat', 'qemu-whpx-win10-startup-ipis', 'qemu-whpx-nested-virt-nonfatal',
+                         'qemu-whpx-keep-vcpu0', 'qemu-vnc-60hz-refresh', 'qemu-display-latency', 'qemu-usb-kbd-1ms') {
+            git -C wsm/upstream/reims-vgpu/vendor/qemu apply --verbose "$p/$q.patch"
+            if ($LASTEXITCODE) { throw "patch $q failed" }
+          }
+
+      - name: Only the update check changes
+        run: |
+          $f = 'wsm/src/wsm-runtime/src/updater.cpp'
+          $s = Get-Content $f -Raw
+          $old = '/repos/mxhm11cr/WSM/releases/latest'
+          if (-not $s.Contains($old)) { throw "update address not found in $f" }
+          $s.Replace($old, '/repos/${{ github.repository }}/releases/latest') | Set-Content $f -NoNewline
+          git -C wsm diff --stat
+
+      - name: MSYS2 (CLANG64)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          path-type: inherit
+          update: true
+
+      # As a user's install with its questions answered yes, into a staging directory. The host
+      # checks for VMs are skipped: the runner runs no VM.
+      - name: Runtime (reims-vgpu install-ctl.sh)
+        shell: msys2 {0}
+        env:
+          REIMS_INSTALL_SKIP_HOST_CHECKS: '1'
+          XDG_DATA_HOME: ${{ runner.temp }}/stage/data
+          XDG_CACHE_HOME: ${{ runner.temp }}/stage/cache
+          CARGO_INSTALL_ROOT: ${{ runner.temp }}/stage/cargo
+        run: |
+          cd wsm/upstream/reims-vgpu
+          scripts/install-ctl.sh --yes
+
+      - name: WSM (Visual Studio)
+        run: |
+          $version = '1.0.4370.26'   # the WebView2 SDK WSM's CI pins
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile "$env:RUNNER_TEMP/webview2.zip"
+          Expand-Archive "$env:RUNNER_TEMP/webview2.zip" -DestinationPath wsm/third_party/webview2
+          # The newest Visual Studio on the runner (WSM's CI names 2022; windows-2025 may carry 2026).
+          cmake -S wsm -B wsm/build/vs -A x64
+          cmake --build wsm/build/vs --config Release --parallel
+          if ($LASTEXITCODE) { throw 'build failed' }
+          Get-ChildItem wsm/build/vs -Recurse -Include wsm.exe, wsmd.exe, WsmManager.exe, wsmlaunch.exe | Select-Object FullName, Length
+
+      - name: Lay out the release tree
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          # WSM's programs, where build-release.ps1 takes them from.
+          $bin = New-Item -ItemType Directory -Force wsm/build/native/bin
+          foreach ($exe in 'wsm.exe', 'wsmd.exe', 'WsmManager.exe', 'wsmlaunch.exe') {
+            $f = Get-ChildItem wsm/build/vs -Recurse -Filter $exe | Where-Object { $_.FullName -match '\\Release\\' } | Select-Object -First 1
+            if (-not $f) { throw "missing $exe" }
+            Copy-Item $f.FullName $bin
+          }
+          # reims-ctl and reims-util (cargo's install root), the runtime's data directory and QEMU.
+          New-Item -ItemType Directory -Force wsm/cache/cargo/bin | Out-Null
+          foreach ($exe in 'reims-ctl.exe', 'reims-util.exe') {
+            $f = Get-ChildItem "$stage/cargo" -Recurse -Filter $exe | Select-Object -First 1
+            if (-not $f) { throw "missing $exe" }
+            Copy-Item $f.FullName wsm/cache/cargo/bin/
+          }
+          New-Item -ItemType Directory -Force wsm/runtime/reims-ctl/prebuilt | Out-Null
+          if (Test-Path "$stage/data/reims-ctl/prebuilt") { Copy-Item "$stage/data/reims-ctl/prebuilt/*" wsm/runtime/reims-ctl/prebuilt -Recurse -Force }
+          $qemu = Get-ChildItem "$stage/data/reims-ctl/qemu" -Directory | Where-Object Name -ne 'current' | Sort-Object Name | Select-Object -Last 1
+          if (-not $qemu) { throw 'no QEMU build in the stage' }
+          "QEMU_DIR=$($qemu.FullName)" >> $env:GITHUB_ENV
+          # llvm-strip, where build-release.ps1 looks for it.
+          New-Item -ItemType Directory -Force wsm/toolchains | Out-Null
+          New-Item -ItemType Junction -Path wsm/toolchains/msys64 -Target '${{ steps.msys2.outputs.msys2-location }}' | Out-Null
+          if (-not (Test-Path wsm/toolchains/msys64/clang64/bin/llvm-strip.exe)) { Write-Warning 'no llvm-strip: QEMU keeps its debug info' }
+          Get-ChildItem "$($qemu.FullName)/bin" -Filter 'qemu-system-*.exe' | Select-Object Name, Length
+
+      - name: Package (WSM's build-release.ps1)
+        run: |
+          ./wsm/packaging/build-release.ps1 -Version $env:WSM_VERSION -NoZip -BinDir (Resolve-Path wsm/build/native/bin) -QemuDir $env:QEMU_DIR
+
+      - name: Installer (Inno Setup)
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $stageDir = Resolve-Path "wsm/dist/WSM-$env:WSM_VERSION-win64"
+          $name = "WSM-Setup-$env:WSM_VERSION-selfbuilt-$($env:GITHUB_SHA.Substring(0,7))"
+          & $iscc "/DStageDir=$stageDir" "/DMyAppVersion=$env:WSM_VERSION" "/DOutputName=$name" wsm/packaging/wsm-setup.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Move-Item "wsm/dist/$name.exe" out/
+          Copy-Item build-info.txt out/
+          Get-FileHash out/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Tee-Object -FilePath out/SHA256SUMS.txt
+
+      - name: Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WSM-Setup-selfbuilt
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Disk space left
+        if: always()
+        run: Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB)}}

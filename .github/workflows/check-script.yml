@@ -1,0 +1,51 @@
+name: Check script
+
+# Runs tools/Check-WsmReady.ps1 on a Windows runner, in PowerShell 7 and in Windows PowerShell 5.1,
+# so a typo or a 5.1-only problem shows up here and not on the PC. The runner is a VM without
+# nested virtualization: FAIL lines about the hypervisor are expected here.
+on:
+  push:
+    paths: ['tools/Check-WsmReady.ps1', '.github/workflows/check-script.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Parse
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/Check-WsmReady.ps1), [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path tools/Check-WsmReady.ps1))
+          if ($bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) { 'no UTF-8 BOM: Windows PowerShell 5.1 would garble the umlauts'; exit 1 }
+
+      - name: Run
+        run: |
+          ./tools/Check-WsmReady.ps1 -SkipNetwork
+          if (-not (Test-Path tools/wsm-check-report.json)) { 'no report written'; exit 1 }
+          $r = Get-Content tools/wsm-check-report.json -Raw | ConvertFrom-Json
+          "{0} results, {1} FAIL" -f $r.results.Count, @($r.results | Where-Object Status -eq 'FAIL').Count
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-${{ matrix.shell }}
+          path: tools/wsm-check-report.*
+          retention-days: 7

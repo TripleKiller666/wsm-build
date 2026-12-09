@@ -28,7 +28,7 @@ concurrency:
 
 env:
   WSM_VERSION: 0.2.6
-  WSM_COMMIT: 92e4b99743180aa0626fb4958c50ef61bf4d278
+  WSM_COMMIT: 92e4b99a743180aa0626fb4958c50ef61bf4d278
   REIMS_COMMIT: 3731afd9b13416a24f74ec27a90b3913aef2dcc0
   METAL2VULKAN_COMMIT: 0b0ac58eb0f69ed3b37007fbdf3b135a46f90699
   # QEMU's configure fetches some subprojects from QEMU's GitLab: from QEMU's mirrors on GitHub

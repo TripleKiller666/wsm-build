@@ -6,7 +6,7 @@ Selbst gebaute Setup.exe für [WSM (Windows Subsystem for macOS)](https://github
 
 | Teil | Quelle | Commit |
 |---|---|---|
-| WSM (wsm.exe, wsmd.exe, WsmManager.exe, wsmlaunch.exe, Oberfläche, Installer-Skript) | mxhm11cr/WSM (v0.2.6) | `92e4b99743180aa0626fb4958c50ef61bf4d278` |
+| WSM (wsm.exe, wsmd.exe, WsmManager.exe, wsmlaunch.exe, Oberfläche, Installer-Skript) | mxhm11cr/WSM (v0.2.6) | `92e4b99a743180aa0626fb4958c50ef61bf4d278` |
 | reims-ctl, reims-util, GPU-Bibliothek | steelbrain/reims-vgpu | `3731afd9b13416a24f74ec27a90b3913aef2dcc0` |
 | QEMU mit reims-vgpu-Grafikgerät | steelbrain/qemu-reims-vgpu | `4571bc5fecb039e8cfd6837e077810fbe074e11b` |
 | metal2vulkan | steelbrain/metal2vulkan | `0b0ac58eb0f69ed3b37007fbdf3b135a46f90699` |

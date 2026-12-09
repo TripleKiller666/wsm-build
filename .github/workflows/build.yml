@@ -48,32 +48,25 @@ jobs:
       - name: Plain line ends
         run: git config --global core.autocrlf false
 
-      # This repository itself is not needed: the build is this file (and its commit is github.sha).
-      - name: Check out WSM
-        uses: actions/checkout@v4
-        with:
-          repository: mxhm11cr/WSM
-          ref: ${{ env.WSM_COMMIT }}
-          path: wsm
-          persist-credentials: false
-
-      # Inside WSM's tree, where its packaging scripts look for them (upstream\…).
-      - name: Check out reims-vgpu (with its QEMU)
-        uses: actions/checkout@v4
-        with:
-          repository: steelbrain/reims-vgpu
-          ref: ${{ env.REIMS_COMMIT }}
-          path: wsm/upstream/reims-vgpu
-          submodules: true
-          persist-credentials: false
-
-      - name: Check out metal2vulkan
-        uses: actions/checkout@v4
-        with:
-          repository: steelbrain/metal2vulkan
-          ref: ${{ env.METAL2VULKAN_COMMIT }}
-          path: wsm/upstream/metal2vulkan-wsm
-          persist-credentials: false
+      # With git itself, by commit, anonymously: actions/checkout takes this repository's SHA-256
+      # object names for the rule and reads a 40-digit commit as a branch name. This repository
+      # itself is not needed: the build is this file (its commit is github.sha).
+      # reims-vgpu and metal2vulkan go inside WSM's tree, where its packaging scripts look for them.
+      - name: Check out the sources
+        run: |
+          function Get-Commit($repo, $commit, $path) {
+            git init -q -b src $path
+            git -C $path fetch -q --depth 1 "https://github.com/$repo" $commit
+            if ($LASTEXITCODE) { throw "could not fetch $repo at $commit" }
+            git -C $path checkout -q FETCH_HEAD
+            if ((git -C $path rev-parse HEAD) -ne $commit) { throw "$repo is not at $commit" }
+          }
+          Get-Commit mxhm11cr/WSM $env:WSM_COMMIT wsm
+          Get-Commit steelbrain/reims-vgpu $env:REIMS_COMMIT wsm/upstream/reims-vgpu
+          Get-Commit steelbrain/metal2vulkan $env:METAL2VULKAN_COMMIT wsm/upstream/metal2vulkan-wsm
+          # QEMU at the commit reims-vgpu names (as its install-ctl.sh fetches it), without QEMU's own submodules.
+          git -C wsm/upstream/reims-vgpu submodule update --init --depth 1 vendor/qemu
+          if ($LASTEXITCODE) { throw 'could not fetch vendor/qemu' }
 
       - name: Source commits
         run: |

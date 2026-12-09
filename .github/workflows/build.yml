@@ -55,7 +55,7 @@ jobs:
       - name: Check out the sources
         run: |
           function Get-Commit($repo, $commit, $path) {
-            git init -q -b src $path
+            git init -q --object-format=sha1 -b src $path   # the runner's git may default to SHA-256
             git -C $path fetch -q --depth 1 "https://github.com/$repo" $commit
             if ($LASTEXITCODE) { throw "could not fetch $repo at $commit" }
             git -C $path checkout -q FETCH_HEAD

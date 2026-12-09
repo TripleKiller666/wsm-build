@@ -1,0 +1,37 @@
+diff --git a/src/wsm-runtime/src/updater.cpp b/src/wsm-runtime/src/updater.cpp
+index 92da140..7d1c082 100644
+--- a/src/wsm-runtime/src/updater.cpp
++++ b/src/wsm-runtime/src/updater.cpp
+@@ -328,9 +328,8 @@ bool Updater::install(std::string& error) {
+               L" -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+               L" --override \"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPGRADE=1\" & start \"\" \"" + manager + L"\"";
+     } else {
+-        wchar_t tmp[MAX_PATH] = {};
+-        GetTempPathW(MAX_PATH, tmp);
+-        const fs::path dir = fs::path(tmp) / L"WSM-Update";
++        // wsm-build: the download stays in WSM's own folder, not %TEMP% on the system drive.
++        const fs::path dir = fs::path(root_) / L"cache" / L"updates";
+         std::error_code ec;
+         fs::create_directories(dir, ec);
+         const fs::path setup = dir / (L"WSM-Setup-" + widen(s.latest) + L".exe");
+diff --git a/src/wsm-runtime/src/window_streamer.cpp b/src/wsm-runtime/src/window_streamer.cpp
+index a6ce1f6..1e05e47 100644
+--- a/src/wsm-runtime/src/window_streamer.cpp
++++ b/src/wsm-runtime/src/window_streamer.cpp
+@@ -247,11 +247,11 @@ uint64_t fnv1a(const uint8_t* d, size_t n, uint64_t h = 1469598103934665603ull)
+ 
+ WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::string wsm_root)
+     : compositor_(compositor), root_(std::move(wsm_root)) {
+-    // The per-frame screendump goes to %TEMP% (normally the system SSD), never to the drive
+-    // holding the runtime, so frame captures don't compete with macOS's own disk reads.
+-    char tmp[MAX_PATH] = {};
+-    DWORD n = GetTempPathA(MAX_PATH, tmp);
+-    ppm_path_ = (n > 0 && n < MAX_PATH ? std::string(tmp) : root_ + "\\cache\\tmp\\") + "wsm_stream_frame.ppm";
++    // wsm-build: the per-frame screendump stays in WSM's own folder (cache\tmp) instead of
++    // %TEMP% on the system drive: everything of WSM's lives where it was installed.
++    std::error_code tmp_ec;
++    std::filesystem::create_directories(root_ + "\\cache\\tmp", tmp_ec);
++    ppm_path_ = root_ + "\\cache\\tmp\\wsm_stream_frame.ppm";
+ }
+ 
+ WindowStreamer::~WindowStreamer() { stop(); }

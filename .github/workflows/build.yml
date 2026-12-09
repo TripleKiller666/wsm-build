@@ -48,11 +48,7 @@ jobs:
       - name: Plain line ends
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
-        with:
-          path: build-repo
-          persist-credentials: false
-
+      # This repository itself is not needed: the build is this file (and its commit is github.sha).
       - name: Check out WSM
         uses: actions/checkout@v4
         with:
@@ -82,7 +78,7 @@ jobs:
       - name: Source commits
         run: |
           $qemu = git -C wsm/upstream/reims-vgpu/vendor/qemu rev-parse HEAD
-          "WSM $(git -C wsm rev-parse HEAD)`nreims-vgpu $(git -C wsm/upstream/reims-vgpu rev-parse HEAD)`nQEMU $qemu`nmetal2vulkan $(git -C wsm/upstream/metal2vulkan-wsm rev-parse HEAD)`nwsm-build $(git -C build-repo rev-parse HEAD)" |
+          "WSM $(git -C wsm rev-parse HEAD)`nreims-vgpu $(git -C wsm/upstream/reims-vgpu rev-parse HEAD)`nQEMU $qemu`nmetal2vulkan $(git -C wsm/upstream/metal2vulkan-wsm rev-parse HEAD)`nwsm-build $env:GITHUB_SHA (${{ github.ref_name }}, run ${{ github.run_id }})" |
             Tee-Object -FilePath build-info.txt
           if ($qemu -ne '4571bc5fecb039e8cfd6837e077810fbe074e11b') { throw "unexpected QEMU commit $qemu" }
 

@@ -1,0 +1,52 @@
+diff --git a/src/wsm-runtime/src/wsmd.cpp b/src/wsm-runtime/src/wsmd.cpp
+index 80ddac8..fa6c23a 100644
+--- a/src/wsm-runtime/src/wsmd.cpp
++++ b/src/wsm-runtime/src/wsmd.cpp
+@@ -176,9 +176,6 @@ std::string http_response(int code, const std::string& status, const std::string
+     std::ostringstream oss;
+     oss << "HTTP/1.1 " << code << " " << status << "\r\n"
+         << "Content-Type: " << content_type << "\r\n"
+-        << "Access-Control-Allow-Origin: *\r\n"
+-        << "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
+-        << "Access-Control-Allow-Headers: Content-Type\r\n"
+         << "Content-Length: " << body.size() << "\r\n"
+         << "Connection: close\r\n\r\n"
+         << body;
+@@ -1050,6 +1047,37 @@ int main() {
+             closesocket(client);
+             continue;
+         }
++        // wsm-build: only WSM's own page (http://127.0.0.1:17421) and local programs use this API,
++        // never another website open in a browser (which can send requests to 127.0.0.1 too), nor a
++        // name made to resolve to 127.0.0.1 (DNS rebinding). WSM's programs send "Host: 127.0.0.1"
++        // and no Origin; its page sends its own origin.
++        {
++            const std::string head = [&req] {
++                std::string h = req.substr(0, req.find("\r\n\r\n"));
++                for (char& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                return h;
++            }();
++            auto header = [&head](const char* name) {
++                const std::string key = std::string("\r\n") + name + ":";
++                const size_t at = head.find(key);
++                if (at == std::string::npos) return std::string();
++                const size_t from = at + key.size(), to = head.find("\r\n", from);
++                std::string v = head.substr(from, to == std::string::npos ? std::string::npos : to - from);
++                v.erase(0, v.find_first_not_of(" \t"));
++                v.erase(v.find_last_not_of(" \t") + 1);
++                return v;
++            };
++            const std::string host = header("host"), origin = header("origin");
++            const bool host_ok = host.empty() || host == "127.0.0.1" || host == "127.0.0.1:17421" ||
++                                 host == "localhost" || host == "localhost:17421";
++            const bool origin_ok = origin.empty() || origin == "http://127.0.0.1:17421" || origin == "http://localhost:17421";
++            if (!host_ok || !origin_ok) {
++                static const char deny[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
++                send(client, deny, static_cast<int>(sizeof(deny) - 1), 0);
++                closesocket(client);
++                continue;
++            }
++        }
+         std::istringstream iss(req);
+         std::string method, path, query;
+         iss >> method >> path;

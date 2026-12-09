@@ -13,7 +13,9 @@ Selbst gebaute Setup.exe für [WSM (Windows Subsystem for macOS)](https://github
 
 Darauf kommen genau die Patches, die WSM selbst mitliefert (`packaging/patches`, Reihenfolge laut `QEMU-SOURCES.txt`): WHPX-Korrekturen für Windows 10/11 und AMD, schnellere VNC-Bildrate, 1-ms-Tastatur, der VK_INCOMPLETE-Fix in metal2vulkan und TCG für Windows auf arm64.
 
-**Eine eigene Änderung:** Die Update-Prüfung von WSM fragt die Releases dieses Repos statt der offiziellen ab. So bietet WSM nie an, diesen Bau durch die offizielle (fremde) Setup.exe zu ersetzen. Automatisch installiert wird ohnehin nur, wenn man es in WSM einschaltet.
+**Eigene Änderungen:**
+1. Die Update-Prüfung von WSM fragt die Releases dieses Repos statt der offiziellen ab. So bietet WSM nie an, diesen Bau durch die offizielle (fremde) Setup.exe zu ersetzen. Automatisch installiert wird ohnehin nur, wenn man es in WSM einschaltet.
+2. *Nur auf dem Branch `claude/wsmd-local-only`:* [`patches/wsmd-local-only.patch`](patches/wsmd-local-only.patch). wsmd, WSMs Hintergrunddienst, beantwortet seine Schnittstelle auf `127.0.0.1:17421` sonst ohne Anmeldung und erlaubt sie ausdrücklich jeder Webseite (`Access-Control-Allow-Origin: *`): Eine geöffnete Webseite könnte die macOS-VM löschen, starten oder stoppen, das Setup-Bild lesen oder Tasten ins Setup schicken. Mit dem Patch antwortet wsmd nur noch WSMs eigenem Fenster (`http://127.0.0.1:17421`) und WSMs Programmen; Anfragen mit fremder `Origin` oder fremdem `Host` (DNS-Rebinding) bekommen 403. Die Setup.exe heißt dann `WSM-Setup-0.2.6-selfbuilt-localonly-<sha>.exe`, und `build-info.txt` nennt den Patch.
 
 **Nicht gebaut** (geht nur auf einem Mac, liegt im reims-vgpu-Repo als Datei): die macOS-Kexts und das GPU-Option-ROM, die nur *in* der macOS-VM laufen. macOS selbst lädt WSM beim Einrichten direkt von Apple.
 

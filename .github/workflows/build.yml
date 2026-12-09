@@ -6,8 +6,9 @@ name: Build WSM
 #     (steelbrain/reims-vgpu at the commit WSM names, its QEMU at 4571bc5), in MSYS2's CLANG64
 #     with the QEMU and metal2vulkan patches WSM ships (packaging/patches, QEMU-SOURCES.txt);
 #   - the installer with Inno Setup, packaged by WSM's packaging/build-release.ps1.
-# One change: the update check asks this repository's releases instead of WSM's, so the app never
-# offers to replace this build with the official one.
+# Changes: the update check asks this repository's releases instead of WSM's, so the app never
+# offers to replace this build with the official one; and this repository's patches/*.patch
+# (wsmd-local-only.patch: wsmd's API answers only WSM's own page and programs, no other website).
 # Not built here: macOS (the app downloads it from Apple during setup) and reims-vgpu's guest kexts
 # and GPU option ROM, which are only built on a Mac; they are committed in reims-vgpu and run inside
 # the macOS VM only.
@@ -67,6 +68,11 @@ jobs:
           # QEMU at the commit reims-vgpu names (as its install-ctl.sh fetches it), without QEMU's own submodules.
           git -C wsm/upstream/reims-vgpu submodule update --init --depth 1 vendor/qemu
           if ($LASTEXITCODE) { throw 'could not fetch vendor/qemu' }
+          # This repository, for its own patches to WSM (patches/*.patch): SHA-256 object names.
+          git init -q --object-format=sha256 -b src build-repo
+          git -C build-repo fetch -q --depth 1 "https://github.com/${{ github.repository }}" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'could not fetch this repository' }
+          git -C build-repo checkout -q FETCH_HEAD
 
       - name: Source commits
         run: |
@@ -95,6 +101,12 @@ jobs:
           foreach ($q in 'qemu-whpx-win10-compat', 'qemu-whpx-win10-startup-ipis', 'qemu-whpx-nested-virt-nonfatal',
                          'qemu-whpx-keep-vcpu0', 'qemu-vnc-60hz-refresh', 'qemu-display-latency', 'qemu-usb-kbd-1ms') {
             Apply-Patch wsm/upstream/reims-vgpu/vendor/qemu $q
+          }
+          # wsm-build's own changes to WSM, each named in build-info.txt.
+          foreach ($f in Get-ChildItem build-repo/patches -Filter *.patch -ErrorAction SilentlyContinue | Sort-Object Name) {
+            git -C wsm apply --verbose $f.FullName
+            if ($LASTEXITCODE) { throw "patch $($f.Name) failed" }
+            "wsm-build patch $($f.Name)" | Add-Content build-info.txt
           }
 
       - name: Only the update check changes
@@ -179,7 +191,9 @@ jobs:
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           $stageDir = Resolve-Path "wsm/dist/WSM-$env:WSM_VERSION-win64"
-          $name = "WSM-Setup-$env:WSM_VERSION-selfbuilt-$($env:GITHUB_SHA.Substring(0,7))"
+          # "-localonly" when wsm-build's wsmd-local-only.patch is in.
+          $variant = if (Test-Path build-repo/patches/wsmd-local-only.patch) { '-localonly' } else { '' }
+          $name = "WSM-Setup-$env:WSM_VERSION-selfbuilt$variant-$($env:GITHUB_SHA.Substring(0,7))"
           & $iscc "/DStageDir=$stageDir" "/DMyAppVersion=$env:WSM_VERSION" "/DOutputName=$name" wsm/packaging/wsm-setup.iss
           if ($LASTEXITCODE) { throw 'Inno Setup failed' }
           New-Item -ItemType Directory -Force out | Out-Null

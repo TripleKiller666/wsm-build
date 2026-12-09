@@ -169,6 +169,10 @@ jobs:
       - name: Package (WSM's build-release.ps1)
         run: |
           ./wsm/packaging/build-release.ps1 -Version $env:WSM_VERSION -NoZip -BinDir (Resolve-Path wsm/build/native/bin) -QemuDir $env:QEMU_DIR
+          # The script throws on its own failures; the exit code it leaves is robocopy's, 1 for
+          # "files copied", which the runner would take for a failure.
+          if (-not (Test-Path "wsm/dist/WSM-$env:WSM_VERSION-win64/bin/wsm.exe")) { throw 'build-release.ps1 staged nothing' }
+          exit 0
 
       - name: Installer (Inno Setup)
         run: |
